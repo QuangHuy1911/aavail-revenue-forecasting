@@ -1,0 +1,23 @@
+# Python & virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Raw data (downloaded via scripts/fetch_data.py)
+data/
+
+# Runtime artifacts (trained models and logs)
+models/
+logs/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
