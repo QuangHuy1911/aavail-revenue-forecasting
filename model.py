@@ -736,4 +736,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import model as _model_module
+
+    raise SystemExit(_model_module.main())
