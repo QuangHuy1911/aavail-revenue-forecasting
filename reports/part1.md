@@ -32,7 +32,7 @@ Một bộ dữ liệu lý tưởng cho bài toán dự báo doanh thu 30 ngày 
 
 So với lý tưởng, dữ liệu hiện có trong `data/cs-train/` có các giới hạn cụ thể:
 - Chỉ kéo dài 20 tháng (`2017-11-28` đến `2019-07-31`), nên chỉ có một mùa cao điểm Q4 trọn vẹn (năm 2018).
-- Tên cột không đồng nhất giữa các file JSON (4 biến thể schema với `StreamID`/`stream_id`, `TimesViewed`/`times_viewed`, `total_price`/`price`), đã được chuẩn hóa trong [ingestion.py](file:///d:/code/capstone%20project/ingestion.py).
+- Tên cột không đồng nhất giữa các file JSON (4 biến thể schema với `StreamID`/`stream_id`, `TimesViewed`/`times_viewed`, `total_price`/`price`), đã được chuẩn hóa trong [ingestion.py](../ingestion.py).
 - Thiếu `customer_id` ở `189,762` dòng (`23.28%`).
 - Không có biến ngoại sinh (lịch khuyến mãi, thay đổi giá gói, chiến dịch marketing) và thiếu chú thích chính thức về ngữ nghĩa kế toán của các tiền tố mã hóa đơn (`A`, `C`).
 
@@ -40,7 +40,7 @@ So với lý tưởng, dữ liệu hiện có trong `data/cs-train/` có các gi
 
 ## 4. Kết quả chuẩn hóa và đối chiếu tổng hợp
 
-Quá trình nạp dữ liệu trong [ingestion.py](file:///d:/code/capstone%20project/ingestion.py) chuẩn hóa toàn bộ cột về schema chung, giữ nguyên mọi dòng `price` âm và bằng `0`, lưu cột `invoice_raw` trước khi loại chữ cái ở `invoice`, và gắn cờ `is_adjustment` (tiền tố `A` hoặc `price < 0`) và `is_cancellation` (tiền tố `C`).
+Quá trình nạp dữ liệu trong [ingestion.py](../ingestion.py) chuẩn hóa toàn bộ cột về schema chung, giữ nguyên mọi dòng `price` âm và bằng `0`, lưu cột `invoice_raw` trước khi loại chữ cái ở `invoice`, và gắn cờ `is_adjustment` (tiền tố `A` hoặc `price < 0`) và `is_cancellation` (tiền tố `C`).
 
 Đối chiếu tổng số dòng và tổng doanh thu trước và sau khi tổng hợp theo ngày (611 ngày lịch liên tục, điền `0` cho `116` ngày không có giao dịch) khớp tuyệt đối (`Diff = 0.000000`) cho `all` và toàn bộ Top 10 quốc gia chọn trên `cs-train`:
 
