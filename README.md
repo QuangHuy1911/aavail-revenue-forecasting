@@ -1,84 +1,84 @@
 # AAVAIL Revenue Forecasting (IBM AI Workflow Capstone)
 
-Hệ thống dự báo **tổng doanh thu 30 ngày tiếp theo** tính từ ngày truy vấn $d$ ($[d, d+29]$) cho `all` và Top 10 quốc gia theo doanh thu trên `cs-train`, đóng gói thành Flask API trên cổng `8080` trong Docker.
+End-to-end system for forecasting **total revenue over the next 30 days** starting from any query date $d$ ($[d, d + 29]$) for `all` countries combined and each of the top 10 revenue-generating countries (selected on `cs-train`), served via a Flask API on port `8080` inside Docker.
 
 ---
 
-## 1. Lệnh chạy nhanh
+## 1. Quick Start
 
-### Chạy cục bộ (Python 3.12)
+### Local Setup (Python 3.12)
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 1. Chạy toàn bộ unit tests (dùng dữ liệu mẫu nhỏ, không cần tải data/ trước)
+# 1. Run all unit tests (uses small synthetic data; works without downloading data/)
 python run-tests.py
 
-# 2. Tải dữ liệu thật từ commit cố định (21 file cs-train, 5 file cs-production)
+# 2. Download official data from pinned commit (21 cs-train files, 5 cs-production files)
 python scripts/fetch_data.py
 
-# 3. Chạy ingestion, EDA, train mô hình và giám sát drift
+# 3. Run ingestion, EDA, model training, and drift monitoring
 python ingestion.py
 python eda.py
 python model.py --save-figures
 python monitoring.py
 ```
 
-### Chạy bằng Docker (từ bản clone mới)
-`Dockerfile` tự động gọi `scripts/fetch_data.py` (nếu thiếu `data/`) và `python model.py` trong lúc build:
+### Docker Build & Run (From a Fresh Clone)
+`Dockerfile` automatically runs `scripts/fetch_data.py` (when `data/` is absent) and `python model.py` during image build:
 ```powershell
 docker build -t aavail-capstone:latest .
 docker run -d --name aavail-api -p 8080:8080 aavail-capstone:latest
 
-# Chạy toàn bộ unit tests trong container
+# Run all unit tests inside the container
 docker exec aavail-api python run-tests.py
 ```
 
-### Gọi API bằng `curl`
+### API Usage with `curl`
 ```bash
-# Train lại mô hình
+# Retrain models
 curl -X POST http://127.0.0.1:8080/train -H "Content-Type: application/json" -d "{}"
 
-# Dự báo cho all và United Kingdom
+# Predict for all countries combined and for a specific country (United Kingdom)
 curl -X POST http://127.0.0.1:8080/predict -H "Content-Type: application/json" -d '{"country":"all","date":"2019-06-01"}'
 curl -X POST http://127.0.0.1:8080/predict -H "Content-Type: application/json" -d '{"country":"United Kingdom","date":"2019-06-01"}'
 
-# Xem log (chỉ cho phép tên file trong whitelist, chặn path traversal)
+# Inspect logs (whitelisted filenames only; blocks path traversal)
 curl http://127.0.0.1:8080/logs/predict-production.log
 curl http://127.0.0.1:8080/logs/train-production.log
 ```
-*(Trên Windows PowerShell 5.1, với giá trị có khoảng trắng như `United Kingdom`, truyền JSON qua stdin: `'{"country":"United Kingdom","date":"2019-06-01"}' | curl.exe -s -X POST http://127.0.0.1:8080/predict -H "Content-Type: application/json" --data-binary "@-"`.)*
+*(On Windows PowerShell 5.1, for values containing spaces such as `United Kingdom`, pass JSON via stdin: `'{"country":"United Kingdom","date":"2019-06-01"}' | curl.exe -s -X POST http://127.0.0.1:8080/predict -H "Content-Type: application/json" --data-binary "@-"`.)*
 
 ---
 
-## 2. Kết quả mô hình, so sánh Baseline và Drift
+## 2. Modeling Results, Baseline Comparison, and Drift
 
-- **So sánh trên tập validation của `cs-train`** (`train`: `2018-02-06`..`2019-02-20`, khoảng trống `31` ngày, `val`: `2019-03-23`..`2019-07-02`, giữ nguyên mọi dòng `price <= 0` và mã `C`):
-  - Trên **`all`**, các mô hình ML **không vượt qua** `baseline_prev_30d`: `baseline_prev_30d` (MAE `23,710.85`, RMSE `28,399.95`) tốt hơn `ridge` (RMSE `33,851.35`, `+19.20%`), `random_forest` (`48,868.19`, `+72.07%`) và `gradient_boosting` (`50,525.20`, `+77.91%`). Vì vậy `all` và `United Kingdom` sử dụng `baseline_prev_30d`.
-  - Chọn mô hình có RMSE validation thấp nhất cho từng chuỗi (gồm cả baseline): 4/11 chuỗi dùng `baseline_prev_30d` (`all`, `United Kingdom`, `Norway`, `Spain`), 7/11 chuỗi dùng ML (`EIRE`, `Germany`, `France`, `Hong Kong`, `Portugal`, `Singapore`, `Netherlands`). Lưu ý cách chọn theo từng chuỗi trên một tập validation có thể mang tính lạc quan (selection bias).
+- **Validation comparison on `cs-train`** (`train`: `2018-02-06`..`2019-02-20`, `31`-day gap, `val`: `2019-03-23`..`2019-07-02`; all negative/zero `price` rows and prefix `C` invoices retained):
+  - On **`all`**, none of the ML models outperformed `baseline_prev_30d`: `baseline_prev_30d` (MAE `23,710.85`, RMSE `28,399.95`) beat `ridge` (RMSE `33,851.35`, `+19.20%`), `random_forest` (`48,868.19`, `+72.07%`), and `gradient_boosting` (`50,525.20`, `+77.91%`). Consequently, `all` and `United Kingdom` use `baseline_prev_30d`.
+  - Selecting the lowest validation RMSE per series (including baseline): `4/11` series use `baseline_prev_30d` (`all`, `United Kingdom`, `Norway`, `Spain`) and `7/11` use ML (`EIRE`, `Germany`, `France`, `Hong Kong`, `Portugal`, `Singapore`, `Netherlands`). Note that per-series selection on a single validation window introduces optimistic selection bias.
 
-![So sánh MAE và RMSE các mô hình với baseline trên validation](reports/figures/fig6_model_comparison_all.png)
+![Validation MAE and RMSE comparison against baseline](reports/figures/fig6_model_comparison_all.png)
 
-- **Đánh giá trên `cs-production` và Drift** (chấm trên `99` ngày đủ 30 ngày thực tế, `2019-08-01` đến `2019-11-07`):
-  - Sai số trên `all` tăng mạnh từ validation (MAE `23,710.85`, RMSE `28,399.95`) lên production (MAE `60,503.07`, RMSE `65,657.03`, `Mean Bias = -51,959.36`, `WAPE = 25.17%`) do doanh thu tăng tốc mạnh vào mùa cao điểm Q4/2019 khiến dự báo bị trễ pha (under-forecasting).
-  - Drift đầu vào rõ rệt giữa `cs-train` và `cs-production`: `views_prev_30` (`PSI = 6.6939`), `purchases_prev_30` (`PSI = 2.0268`), `invoices_prev_30` (`PSI = 1.8073`), `rev_prev_30` (`PSI = 0.4031`, `KS p = 1.49e-06`). Chi tiết xem [reports/part1.md](reports/part1.md), [reports/part2.md](reports/part2.md), [reports/part3.md](reports/part3.md).
+- **Production evaluation on `cs-production` and drift** (scored strictly on `99` dates with complete 30-day realized targets, `2019-08-01` to `2019-11-07`):
+  - Error on `all` increased substantially from `cs-train` validation (MAE `23,710.85`, RMSE `28,399.95`) to `cs-production` (MAE `60,503.07`, RMSE `65,657.03`, `Mean Bias = -51,959.36`, `WAPE = 25.17%`), driven by strong Q4 2019 revenue acceleration causing under-forecasting lag.
+  - Substantial input drift was observed between `cs-train` and `cs-production`: `views_prev_30` (`PSI = 6.6939`), `purchases_prev_30` (`PSI = 2.0268`), `invoices_prev_30` (`PSI = 1.8073`), and `rev_prev_30` (`PSI = 0.4031`, `KS p = 1.49e-06`). See [reports/part1.md](reports/part1.md), [reports/part2.md](reports/part2.md), and [reports/part3.md](reports/part3.md) for full details.
 
 ---
 
-## 3. Bảng đối chiếu 12 tiêu chí hoàn thành
+## 3. Peer Review Checklist (12 Criteria)
 
-| # | Tiêu chí | File / Lệnh làm bằng chứng |
+| # | Criterion | Evidence (File / Command) |
 | --- | --- | --- |
-| 1 | Unit tests cho API | `unittests/ApiTests.py` (`python run-tests.py`, `reports/logs_step3.txt`) |
-| 2 | Unit tests cho mô hình (gồm chống rò rỉ tại ngày $d$) | `unittests/ModelTests.py` (`python run-tests.py`, `reports/logs_step3.txt`) |
-| 3 | Unit tests cho logging | `unittests/LoggerTests.py` (`python run-tests.py`, `reports/logs_step3.txt`) |
-| 4 | Một script chạy toàn bộ unit tests và pass | `run-tests.py` (14/14 pass trên máy và trong container) |
-| 5 | Test cô lập bằng thư mục tạm, không đụng production | `unittests/__init__.py` (`snapshot_directory` kiểm tra `models/` và `logs/` trong cả 3 file test) |
-| 6 | Cơ chế logging và giám sát drift/hiệu năng | `logger.py`, `monitoring.py` (`python monitoring.py`), `reports/part3.md`, `reports/logs_step5.txt` |
-| 7 | API `/train`, `/predict`, `/logs/<filename>` cho `all` và từng quốc gia | `app.py`, output `curl.exe` thật trong `reports/logs_step4.txt` |
-| 8 | Script nạp dữ liệu chuẩn hóa schema | `ingestion.py`, `scripts/fetch_data.py` (khớp 100% số dòng & doanh thu trước/sau tổng hợp) |
-| 9 | Phân tích EDA kèm hình ảnh trực quan | `eda.py`, `reports/part1.md`, `reports/figures/fig1..fig5.png` |
-| 10 | So sánh nhiều mô hình với baseline (MAE, RMSE) | `model.py`, `reports/part2.md`, `reports/logs_step2.txt` |
-| 11 | Biểu đồ so sánh mô hình với baseline nhúng trong README | `reports/figures/fig6_model_comparison_all.png` (nhúng ở mục 2 trên) |
-| 12 | Đóng gói Docker chạy được từ bản clone mới | `Dockerfile`, `.dockerignore`, `requirements.txt`, `reports/logs_step4.txt` |
+| 1 | Are there unit tests for the API? | [unittests/ApiTests.py](unittests/ApiTests.py) (`python run-tests.py`, [reports/logs_step3.txt](reports/logs_step3.txt)) |
+| 2 | Are there unit tests for the model? | [unittests/ModelTests.py](unittests/ModelTests.py) (includes leak-free feature check at date `d`; [reports/logs_step3.txt](reports/logs_step3.txt)) |
+| 3 | Are there unit tests for the logging? | [unittests/LoggerTests.py](unittests/LoggerTests.py) (`python run-tests.py`, [reports/logs_step3.txt](reports/logs_step3.txt)) |
+| 4 | Can all of the unit tests be run with a single script and do all of the unit tests pass? | [run-tests.py](run-tests.py) (`14/14` passing locally and inside Docker; [reports/logs_step3.txt](reports/logs_step3.txt), [reports/logs_step4.txt](reports/logs_step4.txt)) |
+| 5 | Is there a mechanism to monitor performance? | [monitoring.py](monitoring.py) (`python monitoring.py`), [logger.py](logger.py), [reports/part3.md](reports/part3.md), [reports/logs_step5.txt](reports/logs_step5.txt) |
+| 6 | Was there an attempt to isolate the read/write unit tests from production models and logs? | [unittests/__init__.py](unittests/__init__.py) (`tempfile.TemporaryDirectory` + `snapshot_directory` assertions on `models/` and `logs/` across all 3 test suites) |
+| 7 | Does the API work as expected (a specific country and all countries combined)? | [app.py](app.py) (`/train`, `/predict` for `all` and `United Kingdom`, `/logs/<filename>`), verified via `curl.exe` in [reports/logs_step4.txt](reports/logs_step4.txt) |
+| 8 | Does the data ingestion exist as a function or script to facilitate automation? | [ingestion.py](ingestion.py) (`fetch_data`, `convert_to_ts`, `fetch_ts`) and [scripts/fetch_data.py](scripts/fetch_data.py) |
+| 9 | Were multiple models compared? | [model.py](model.py) (`baseline_prev_30d`, `ridge`, `random_forest`, `gradient_boosting` evaluated by MAE & RMSE), [reports/part2.md](reports/part2.md), [reports/logs_step2.txt](reports/logs_step2.txt) |
+| 10 | Did the EDA investigation use visualizations? | [eda.py](eda.py), [reports/part1.md](reports/part1.md), `reports/figures/fig1..fig5.png` |
+| 11 | Is everything containerized within a working Docker image? | [Dockerfile](Dockerfile), [.dockerignore](.dockerignore), [requirements.txt](requirements.txt), verified with `docker build --no-cache` from a fresh clone in [reports/logs_step4.txt](reports/logs_step4.txt) |
+| 12 | Was a visualization used to compare the model to the baseline model? | [reports/figures/fig6_model_comparison_all.png](reports/figures/fig6_model_comparison_all.png) (embedded in Section 2 above) and [reports/figures/fig7_val_actual_vs_predicted_all.png](reports/figures/fig7_val_actual_vs_predicted_all.png) |

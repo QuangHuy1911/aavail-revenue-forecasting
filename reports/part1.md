@@ -1,50 +1,50 @@
-# Part 1: Bài toán kinh doanh, Nạp dữ liệu và Khám phá dữ liệu (EDA)
+# Part 1: Business Problem, Data Ingestion, and Exploratory Data Analysis (EDA)
 
-Phạm vi dữ liệu trong báo cáo này tập trung vào tập huấn luyện `data/cs-train/` (21 file JSON, 815,011 dòng giao dịch từ `2017-11-28` đến `2019-07-31`, 611 ngày lịch) nhằm tránh rò rỉ thông tin từ tập `data/cs-production/` vào quá trình hình thành giả thuyết, chọn Top 10 quốc gia và thiết kế mô hình.
-
----
-
-## 1. Bài toán kinh doanh
-
-AAVAIL cần hệ thống dự báo **tổng doanh thu 30 ngày tiếp theo** tính từ một ngày truy vấn $d$ bất kỳ (tức tổng doanh thu trong khoảng $[d, d + 29]$) ở hai cấp độ: toàn hệ thống (`all`) và từng quốc gia trong **Top 10 quốc gia có doanh thu cao nhất** (xác định trên `cs-train`).
-
-Dự báo 30 ngày phục vụ trực tiếp cho kế hoạch dòng tiền, phân bổ ngân sách vận hành và năng lực hạ tầng theo thị trường. Hai tiêu chí đánh giá kỹ thuật được gắn với bài toán kinh doanh là **MAE** (sai số tuyệt đối trung bình tính trực tiếp bằng đơn vị tiền tệ) và **RMSE** (phạt nặng các sai số lớn ở giai đoạn cao điểm hoặc khi có biến động đột ngột).
+The analysis in this report focuses strictly on the training set `data/cs-train/` (21 JSON files, 815,011 transaction rows from `2017-11-28` to `2019-07-31`, 611 calendar days) to avoid leaking information from `data/cs-production/` into hypothesis formulation, top-10 country selection, and model design.
 
 ---
 
-## 2. Giả thuyết kiểm chứng được
+## 1. Business Problem
 
-Các giả thuyết sau được đặt ra trước khi xây dựng mô hình và sẽ được kiểm chứng định lượng ở Bước 2 (Mô hình) và Bước 5 (Production):
+AAVAIL requires a system to forecast **total revenue over the next 30 days** starting from any query date $d$ (i.e., cumulative revenue over $[d, d + 29]$) at two levels: global (`all`) and each of the **top 10 revenue-generating countries** (selected strictly on `cs-train`).
 
-1. **Giả thuyết về tính liên tục ngắn hạn:** Tổng doanh thu trượt trong các cửa sổ quá khứ gần (7, 14, 28, 70 ngày trước ngày $d$) mang tín hiệu mạnh cho doanh thu 30 ngày tiếp theo, vì mức hoạt động thương mại thay đổi dần theo chu kỳ tháng và quý.
-2. **Giả thuyết về hành vi xem và giao dịch:** Lượng lượt xem (`total_views`), số lượng dòng giao dịch (`purchases`) và số hóa đơn duy nhất (`unique_invoices`) trong quá khứ gần bổ sung thông tin dự báo cho doanh thu tương lai bên cạnh chuỗi doanh thu trễ (tương quan cùng ngày với `revenue` đạt từ `0.4043` đến `0.5253`).
-3. **Giả thuyết về phân hóa theo quốc gia:** Mô hình học máy sẽ vượt baseline đơn giản rõ rệt hơn ở các thị trường dày dữ liệu (`all`, `United Kingdom`, `EIRE`, `Germany`, `France`), trong khi ở các thị trường cực thưa (`Singapore`: 6 ngày hoạt động, `Hong Kong`: 9 ngày, `Norway`: 19 ngày), phương sai cao có thể khiến mô hình phức tạp dễ quá khớp (overfit).
-4. **Giả thuyết về mùa vụ:** Đặc trưng lịch (tháng trong năm, chu kỳ cuối năm Q4) giúp cải thiện sai số ở giai đoạn cao điểm tháng 10 đến tháng 12, vốn có mức doanh thu cao gấp 2 đến 3 lần tháng 2.
+30-day revenue forecasts directly support cash-flow planning, operating budget allocation, and regional streaming capacity planning. Two evaluation metrics are tied to the business objective: **MAE** (mean absolute error directly in revenue units) and **RMSE** (which penalizes large misses during peak seasons or sudden shocks).
 
 ---
 
-## 3. Dữ liệu lý tưởng so với dữ liệu hiện có
+## 2. Testable Hypotheses
 
-Một bộ dữ liệu lý tưởng cho bài toán dự báo doanh thu 30 ngày của dịch vụ streaming nên có:
-- Schema nhất quán giữa tất cả các kỳ, có mã đơn vị tiền tệ, phân tách rõ doanh thu gộp, chiết khấu, hoàn tiền (refund/credit note) và bút toán điều chỉnh kế toán.
-- Định danh khách hàng (`customer_id`) đầy đủ để tách doanh thu từ thuê bao định kỳ (recurring) và giao dịch lẻ (one-off), cùng trạng thái gói cước và tỷ lệ rời bỏ (churn).
-- Dữ liệu ít nhất 2 đến 3 năm đầy đủ (24 đến 36 tháng) để học vững tính mùa vụ năm (YoY), kèm lịch khuyến mãi và sự kiện phát hành nội dung mới.
+The following hypotheses were formulated prior to modeling and are evaluated quantitatively in Part 2 (Modeling) and Part 3 (Production Monitoring):
 
-So với lý tưởng, dữ liệu hiện có trong `data/cs-train/` có các giới hạn cụ thể:
-- Chỉ kéo dài 20 tháng (`2017-11-28` đến `2019-07-31`), nên chỉ có một mùa cao điểm Q4 trọn vẹn (năm 2018).
-- Tên cột không đồng nhất giữa các file JSON (4 biến thể schema với `StreamID`/`stream_id`, `TimesViewed`/`times_viewed`, `total_price`/`price`), đã được chuẩn hóa trong [ingestion.py](../ingestion.py).
-- Thiếu `customer_id` ở `189,762` dòng (`23.28%`).
-- Không có biến ngoại sinh (lịch khuyến mãi, thay đổi giá gói, chiến dịch marketing) và thiếu chú thích chính thức về ngữ nghĩa kế toán của các tiền tố mã hóa đơn (`A`, `C`).
+1. **Short-term persistence:** Rolling past revenue sums (7, 14, 28, and 70 days prior to date $d$) carry strong predictive signal for the next 30 days because commercial activity evolves smoothly across monthly and quarterly cycles.
+2. **Viewing and transaction activity:** Historical `total_views`, transaction counts (`purchases`), and `unique_invoices` add predictive information beyond lagged revenue (same-day Pearson correlations with `revenue` range from `0.4043` to `0.5253`).
+3. **Country-level sparsity effects:** Machine learning models will outperform a simple baseline more reliably in data-rich markets (`all`, `United Kingdom`, `EIRE`, `Germany`, `France`), whereas extremely sparse markets (`Singapore`: 6 active days, `Hong Kong`: 9 active days, `Norway`: 19 active days) have high variance and risk overfitting.
+4. **Seasonality:** Calendar features (month of year, Q4 holiday cycle) help capture late-year peaks (October to December), where monthly revenue is 2x to 3x higher than February troughs.
 
 ---
 
-## 4. Kết quả chuẩn hóa và đối chiếu tổng hợp
+## 3. Ideal Data vs. Available Data
 
-Quá trình nạp dữ liệu trong [ingestion.py](../ingestion.py) chuẩn hóa toàn bộ cột về schema chung, giữ nguyên mọi dòng `price` âm và bằng `0`, lưu cột `invoice_raw` trước khi loại chữ cái ở `invoice`, và gắn cờ `is_adjustment` (tiền tố `A` hoặc `price < 0`) và `is_cancellation` (tiền tố `C`).
+An ideal dataset for 30-day streaming revenue forecasting would provide:
+- A uniform schema across all periods, currency codes, and explicit separation of gross revenue, discounts, refunds/credit notes, and accounting adjustments.
+- Complete customer identifiers (`customer_id`) to separate recurring subscription revenue from one-off purchases, along with plan tiers and churn flags.
+- At least 2 to 3 full years (24 to 36 months) of history to learn year-over-year seasonality reliably, plus exogenous promotional calendars and content release schedules.
 
-Đối chiếu tổng số dòng và tổng doanh thu trước và sau khi tổng hợp theo ngày (611 ngày lịch liên tục, điền `0` cho `116` ngày không có giao dịch) khớp tuyệt đối (`Diff = 0.000000`) cho `all` và toàn bộ Top 10 quốc gia chọn trên `cs-train`:
+Compared to this ideal, `data/cs-train/` has the following limitations:
+- Spans only 20 months (`2017-11-28` to `2019-07-31`), covering only one complete Q4 peak season (2018).
+- Heterogeneous JSON column names across months (4 schema variants involving `StreamID`/`stream_id`, `TimesViewed`/`times_viewed`, and `total_price`/`price`), now normalized in [ingestion.py](../ingestion.py).
+- Missing `customer_id` on `189,762` rows (`23.28%`).
+- No exogenous variables (promotions, pricing changes, marketing campaigns) and no official accounting documentation for invoice prefixes (`A`, `C`).
 
-| Hạng | Quốc gia | Số dòng (Raw = TS) | Tổng doanh thu (`cs-train`) | Tỷ trọng | Số ngày có giao dịch (/611) |
+---
+
+## 4. Schema Normalization and Aggregation Reconciliation
+
+The ingestion pipeline in [ingestion.py](../ingestion.py) normalizes all column variants to a canonical schema, retains all negative and zero `price` rows, preserves `invoice_raw` before stripping letters from `invoice`, and adds boolean flags `is_adjustment` (prefix `A` or `price < 0`) and `is_cancellation` (prefix `C`).
+
+Row counts and total revenue reconcile exactly (`Diff = 0.000000`) before and after daily aggregation (611 continuous calendar days, with `116` zero-transaction days filled with `0`) for `all` and every top-10 country selected from `cs-train`:
+
+| Rank | Country | Rows (Raw = TS) | Total Revenue (`cs-train`) | Share | Active Days (/611) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | - | `all` | 815,011 | 3,914,197.37 | 100.00% | 495 |
 | 1 | `United Kingdom` | 751,228 | 3,521,513.50 | 89.97% | 495 |
@@ -58,65 +58,65 @@ Quá trình nạp dữ liệu trong [ingestion.py](../ingestion.py) chuẩn hóa
 | 9 | `Singapore` | 310 | 13,175.92 | 0.34% | 6 |
 | 10 | `Netherlands` | 4,024 | 12,322.80 | 0.31% | 133 |
 
-Top 10 quốc gia chiếm **97.76%** (`3,826,435.38`) tổng doanh thu toàn tập `cs-train`.
+The top 10 countries account for **97.76%** (`3,826,435.38`) of total `cs-train` revenue.
 
 ---
 
-## 5. Phát hiện chính từ EDA
+## 5. Key EDA Findings
 
-### 5.1. Tập trung địa lý và tính thưa dữ liệu
+### 5.1. Geographic Concentration and Sparsity
 
-`United Kingdom` chiếm `89.97%` doanh thu và `92.17%` số dòng giao dịch, nên chuỗi `all` chịu chi phối gần như hoàn toàn bởi thị trường Anh. Trong 9 quốc gia còn lại của Top 10, `Norway` (19 ngày), `Hong Kong` (9 ngày) và `Singapore` (6 ngày) có mức độ thưa rất cao, với doanh thu tập trung vào một số ít giao dịch giá trị lớn.
+`United Kingdom` accounts for `89.97%` of total revenue and `92.17%` of rows, so the `all` series closely tracks the UK market. Among the remaining 9 top countries, `Norway` (19 active days), `Hong Kong` (9 active days), and `Singapore` (6 active days) are highly sparse, with revenue concentrated in a few large-value transactions.
 
-![Top 10 quốc gia theo doanh thu](figures/fig2_top10_countries_revenue.png)
+![Top 10 countries by revenue](figures/fig2_top10_countries_revenue.png)
 
-### 5.2. Tính mùa vụ theo tháng, thứ trong tuần và tự tương quan
+### 5.2. Monthly Seasonality, Day-of-Week Pattern, and Autocorrelation
 
-- **Mùa vụ tháng:** Doanh thu tăng mạnh trong quý 4 năm 2018 (`2018-10`: `279,360.78`, `2018-11`: `335,170.91`, `2018-12`: `365,051.56`) và chạm đáy vào tháng 2 (`2018-02`: `116,345.37`, `2019-02`: `128,476.94`).
-- **Mùa vụ theo thứ trong tuần:** Thứ 7 hầu như không phát sinh giao dịch (`86 / 87` ngày thứ 7 có 0 giao dịch, doanh thu trung bình `16.59`, median `0.00`). Chủ nhật đạt mức thấp hơn ngày làm việc (`mean = 3,646.98`), trong khi Thứ 2 đến Thứ 6 dao động từ `6,622.78` đến `10,581.78`.
-- **Tương quan và tự tương quan:** Ở cấp ngày, `purchases` (`r = 0.5253`) và `total_views` (`r = 0.4816`) có tương quan dương vừa phải với `revenue`. Với mục tiêu 30 ngày (`target_30d`), tự tương quan rất cao ở độ trễ ngắn (`lag=1`: `0.9849`, `lag=7`: `0.8600`, `lag=14`: `0.6412`) do cửa sổ 30 ngày chồng lấn, và giảm nhanh xuống `0.1381` ở `lag=30`. Điều này xác nhận cần có **khoảng trống 30 ngày** giữa tập train và tập validation khi chia theo thời gian để loại bỏ rò rỉ nhãn.
+- **Monthly seasonality:** Revenue surges in Q4 2018 (`2018-10`: `279,360.78`, `2018-11`: `335,170.91`, `2018-12`: `365,051.56`) and troughs in February (`2018-02`: `116,345.37`, `2019-02`: `128,476.94`).
+- **Day-of-week pattern:** Saturdays have virtually no activity (`86 / 87` Saturdays have zero transactions; mean `16.59`, median `0.00`). Sundays are lower than weekdays (`mean = 3,646.98`), while Monday through Friday average between `6,622.78` and `10,581.78`.
+- **Correlation and autocorrelation:** At the daily level, `purchases` (`r = 0.5253`) and `total_views` (`r = 0.4816`) correlate moderately with `revenue`. For the 30-day target (`target_30d`), autocorrelation is high at short lags (`lag=1`: `0.9849`, `lag=7`: `0.8600`, `lag=14`: `0.6412`) due to overlapping windows, and drops sharply to `0.1381` at `lag=30`. This confirms the need for a **30-day temporal gap** between train and validation splits to prevent target leakage.
 
-![Doanh thu và số giao dịch theo tháng](figures/fig1_monthly_revenue_all.png)
+![Monthly revenue and transaction count](figures/fig1_monthly_revenue_all.png)
 
-![Mùa vụ theo thứ và tương quan lượt xem](figures/fig4_seasonality_dow_and_views.png)
+![Day-of-week seasonality and views vs revenue](figures/fig4_seasonality_dow_and_views.png)
 
-### 5.3. Đánh giá ảnh hưởng của dòng điều chỉnh (mã `A`, `price < 0`)
+### 5.3. Impact of Adjustment Rows (Prefix `A`, `price < 0`)
 
-Trong `cs-train`, chỉ có đúng **3 dòng** thỏa điều kiện điều chỉnh (`is_adjustment`), chiếm `0.0004%` số dòng nhưng có tổng giá trị **`-136,552.02`** (tương đương `-3.49%` tổng doanh thu `cs-train`). Cả 3 dòng đều thuộc `United Kingdom` với `stream_id = "B"`:
+In `cs-train`, exactly **3 rows** meet the adjustment condition (`is_adjustment`), representing `0.0004%` of rows but totaling **`-136,552.02`** (`-3.49%` of total `cs-train` revenue). All 3 rows belong to `United Kingdom` with `stream_id = "B"`:
 
-| Ngày | `invoice_raw` | Quốc gia | `price` điều chỉnh | Doanh thu ngày (`all`, giữ) | Doanh thu ngày (`all`, bỏ điều chỉnh) |
+| Date | `invoice_raw` | Country | Adjustment `price` | Daily Revenue (`all`, kept) | Daily Revenue (`all`, excl. adj.) |
 | --- | --- | --- | ---: | ---: | ---: |
 | `2018-04-26` | `A506401` | United Kingdom | -53,594.36 | -44,990.05 | +8,604.31 |
 | `2018-07-16` | `A516228` | United Kingdom | -44,031.79 | -38,702.94 | +5,328.85 |
 | `2018-10-17` | `A528059` | United Kingdom | -38,925.87 | -29,374.97 | +9,550.90 |
 
-**Tác động lên doanh thu ngày và doanh thu 30 ngày:**
-- Ở cấp **doanh thu ngày**, mỗi bút toán điều chỉnh lớn hơn doanh thu cả ngày thông thường từ 4 đến 8 lần, làm đảo dấu hoàn toàn doanh thu ngày đó sang âm sâu (`-29.4k` đến `-45.0k`).
-- Ở cấp **doanh thu 30 ngày (`target_30d`)**, vì 3 sự kiện cách nhau hơn 30 ngày nên không chồng lấn, chúng làm lệch trực tiếp **90 / 582** cửa sổ 30 ngày hợp lệ (**15.46%** tổng số mẫu của `all` và `United Kingdom`).
-- Mức kéo giảm tương đối trên `target_30d` dao động từ **`-11.30%` đến `-37.17%`**, trung bình **`-25.09%`** trên 90 ngày bị ảnh hưởng.
-- Hệ quả cho mô hình: ta giữ nguyên các dòng này trong dữ liệu tổng hợp để bảo toàn tổng doanh thu thực tế, nhưng cần lưu ý rằng đây là các cú sốc kế toán không thể dự báo từ hành vi khách hàng, nên chúng tạo ra một ngưỡng sàn sai số nhất định (đặc biệt làm tăng RMSE trên những khoảng thời gian chứa sự kiện điều chỉnh).
+**Impact on daily and 30-day revenue:**
+- At the **daily** level, each adjustment exceeds normal daily revenue by 4x to 8x, flipping the daily total deeply negative (`-29.4k` to `-45.0k`).
+- At the **30-day target (`target_30d`)** level, because the 3 events are more than 30 days apart and do not overlap, they directly depress **90 / 582** valid 30-day windows (**15.46%** of training samples for `all` and `United Kingdom`).
+- Relative reductions on `target_30d` range from **`-11.30%` to `-37.17%`**, averaging **`-25.09%`** across the 90 affected dates.
+- Modeling implication: these rows are retained to preserve exact net revenue conservation, but as unpredictable accounting shocks they create an irreducible error floor and inflate RMSE during periods containing adjustments.
 
-![Doanh thu ngày và mục tiêu 30 ngày với điểm điều chỉnh](figures/fig3_daily_and_30d_revenue_all.png)
+![Daily revenue and 30-day target with adjustment markers](figures/fig3_daily_and_30d_revenue_all.png)
 
-### 5.4. Khảo sát `price` của các mã hóa đơn bắt đầu bằng `C`
+### 5.4. Analysis of `price` for Prefix `C` Invoices
 
-Phân tích cột `invoice_raw` trên `cs-train` cho thấy một đặc điểm quan trọng của nhóm mã `C` (`is_cancellation`):
+Inspecting `invoice_raw` in `cs-train` reveals an important characteristic of prefix `C` records (`is_cancellation`):
 
-| Nhóm hóa đơn | Số dòng | Tỷ lệ dòng | Tổng `price` | Tỷ trọng doanh thu | Mean | Median | Min | Max |
+| Invoice Group | Rows | Row Share | Total `price` | Revenue Share | Mean | Median | Min | Max |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Chỉ gồm chữ số (`0-9`) | 799,544 | 98.10% | 3,321,749.64 | 84.86% | 4.15 | 2.10 | 0.00 | 25,111.09 |
-| Tiền tố `C` | 15,464 | 1.90% | 728,999.75 | 18.62% | 47.14 | 2.95 | 0.01 | 38,970.00 |
-| Tiền tố `A` / `price < 0` | 3 | 0.0004% | -136,552.02 | -3.49% | -45,517.34 | -44,031.79 | -53,594.36 | -38,925.87 |
+| Digit-only (`0-9`) | 799,544 | 98.10% | 3,321,749.64 | 84.86% | 4.15 | 2.10 | 0.00 | 25,111.09 |
+| Prefix `C` | 15,464 | 1.90% | 728,999.75 | 18.62% | 47.14 | 2.95 | 0.01 | 38,970.00 |
+| Prefix `A` / `price < 0` | 3 | 0.0004% | -136,552.02 | -3.49% | -45,517.34 | -44,031.79 | -53,594.36 | -38,925.87 |
 
-- Toàn bộ `15,464` dòng mang tiền tố `C` đều có **`price > 0`** (0 dòng âm, 0 dòng bằng 0).
-- Dù chỉ chiếm `1.90%` số dòng, nhóm mã `C` đóng góp tới **`18.62%` tổng doanh thu** (`728,999.75`), với giá trị trung bình **`47.14`** (cao gấp 11.4 lần nhóm hóa đơn chỉ gồm chữ số) do đuôi phải rất nặng (`397` dòng `> 100`, `111` dòng `> 1,000`, giá trị lớn nhất `38,970.00`).
-- **Hàm ý nghiệp vụ:** Nếu xét theo quy ước bán lẻ thông thường, mã `C` thường biểu thị đơn hủy hoặc phiếu ghi có (cancellation/credit note), nhưng trong tập JSON đã được AAVAIL chuẩn bị, cột `price` của mã `C` mang dấu dương. Khi bỏ chữ cái ở `invoice` và giữ toàn bộ dòng theo chuẩn bài toán, nhóm này đang được cộng dương vào doanh thu. Khi triển khai thực tế với bộ phận tài chính, cần xác minh rõ mã `C` là doanh thu thật hay giao dịch hủy bị mất dấu âm, vì sai khác ngữ nghĩa này chiếm gần `19%` tổng doanh thu.
+- All `15,464` prefix `C` rows have **`price > 0`** (0 negative rows, 0 zero rows).
+- Despite representing only `1.90%` of rows, prefix `C` records contribute **`18.62%` of total revenue** (`728,999.75`), with a mean price of **`47.14`** (11.4x higher than digit-only invoices) due to a heavy right tail (`397` rows `> 100`, `111` rows `> 1,000`, max `38,970.00`).
+- **Business implication:** In standard retail conventions, prefix `C` often denotes cancellations or credit notes, but in AAVAIL's JSON records `price` is strictly positive. Retaining all rows and stripping letters from `invoice` matches the capstone revenue definition, yet in a real deployment finance stakeholders should verify whether prefix `C` represents genuine revenue or unsigned cancellations, given its ~19% share of total revenue.
 
-![Phân phối price mã C và tác động dòng điều chỉnh](figures/fig5_adjustment_and_cancellation_analysis.png)
+![Prefix C price distribution and adjustment impact](figures/fig5_adjustment_and_cancellation_analysis.png)
 
 ---
 
-## 6. Tóm tắt và hướng triển khai Bước 2
+## 6. Summary and Next Step (Part 2)
 
-- Dữ liệu `cs-train` đã được nạp sạch, bảo toàn 100% số dòng và tổng doanh thu sau tổng hợp theo ngày cho `all` và Top 10 quốc gia.
-- Bước 2 (`model.py`) sẽ xây dựng đặc trưng thuần quá khứ (tổng doanh thu 7, 14, 28, 70 ngày trước; lượt xem và số giao dịch quá khứ; đặc trưng lịch), chia train/validation theo thời gian với **khoảng trống 30 ngày**, và so sánh baseline với các mô hình `scikit-learn` trên `cs-train` bằng MAE và RMSE.
+- `cs-train` has been ingested cleanly with 100% row and revenue reconciliation across `all` and the top 10 countries.
+- Part 2 (`model.py`) builds strictly past-only features (7, 14, 28, 30, and 70-day rolling windows, viewing/transaction counts, calendar features), applies a chronological train/validation split with a **30-day gap**, and compares a persistence baseline against `scikit-learn` models using MAE and RMSE.

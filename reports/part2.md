@@ -1,46 +1,46 @@
-# Part 2: Xây dựng, So sánh và Chọn mô hình
+# Part 2: Model Development, Comparison, and Selection
 
-Mọi đánh giá và lựa chọn mô hình trong tài liệu này chỉ sử dụng `data/cs-train/` (`2017-11-28` đến `2019-07-31`), giữ nguyên mọi dòng `price` âm, bằng `0` và mã hóa đơn tiền tố `C`. Không sử dụng `data/cs-production/` để chọn hay chỉnh mô hình.
+All model evaluations and selections in this report use `data/cs-train/` exclusively (`2017-11-28` to `2019-07-31`), retaining all negative/zero `price` rows and prefix `C` invoices. `data/cs-production/` is never used for model selection or tuning.
 
 ---
 
-## 1. Thiết lập bài toán và chống rò rỉ dữ liệu
+## 1. Problem Formulation and Leakage Prevention
 
-- **Mục tiêu (target):** tại ngày $d$, $y(d) = \sum_{k=0}^{29} \text{revenue}(d + k)$. Loại bỏ 29 ngày cuối không đủ 30 ngày tương lai và 70 ngày warm-up đầu tiên (`n = 512` mẫu hợp lệ từ `2018-02-06` đến `2019-07-02`).
-- **Đặc trưng (features):** 14 đặc trưng chỉ lấy dữ liệu **trước ngày $d$** (dùng `shift(1)` trước mọi phép tính trượt): `rev_prev_7`, `rev_prev_14`, `rev_prev_28`, `rev_prev_30`, `rev_prev_70`, `rev_mean_prev_7`, `rev_std_prev_28`, `rev_momentum_7_28`, `purchases_prev_30`, `views_prev_30`, `invoices_prev_30`, cùng đặc trưng lịch biết trước (`month_sin`, `month_cos`, `day_of_week`).
-- **Chia tập theo thời gian (không shuffle):**
-  - Train: `2018-02-06` đến `2019-02-20` (`n = 380`).
-  - Khoảng trống (gap): `31` ngày (đảm bảo target của mẫu train cuối cùng không chồng lấn với tập validation).
-  - Validation: `2019-03-23` đến `2019-07-02` (`n = 102`).
-- **Các mô hình so sánh (`scikit-learn`, `random_state = 42`):**
-  - `baseline_prev_30d`: dự báo bằng tổng doanh thu 30 ngày liền trước (`rev_prev_30`).
+- **Target:** at date $d$, $y(d) = \sum_{k=0}^{29} \text{revenue}(d + k)$. The trailing 29 days (incomplete 30-day forward window) and leading 70 warm-up days are dropped during training (`n = 512` valid samples from `2018-02-06` to `2019-07-02`).
+- **Features:** 14 leak-free features computed strictly from observations **before date $d$** (via `shift(1)` prior to all rolling aggregations): `rev_prev_7`, `rev_prev_14`, `rev_prev_28`, `rev_prev_30`, `rev_prev_70`, `rev_mean_prev_7`, `rev_std_prev_28`, `rev_momentum_7_28`, `purchases_prev_30`, `views_prev_30`, `invoices_prev_30`, plus known calendar attributes (`month_sin`, `month_cos`, `day_of_week`).
+- **Chronological split (no shuffling):**
+  - Train: `2018-02-06` to `2019-02-20` (`n = 380`).
+  - Gap: `31` days (ensuring the last training target window does not overlap with validation).
+  - Validation: `2019-03-23` to `2019-07-02` (`n = 102`).
+- **Candidate models (`scikit-learn`, `random_state = 42`):**
+  - `baseline_prev_30d`: naive persistence predicting next 30-day revenue as the previous 30-day sum (`rev_prev_30`).
   - `ridge`: `StandardScaler + Ridge(alpha=100.0)`.
   - `random_forest`: `RandomForestRegressor(n_estimators=200, max_depth=6, min_samples_leaf=5)`.
   - `gradient_boosting`: `GradientBoostingRegressor(n_estimators=150, learning_rate=0.05, max_depth=3, min_samples_leaf=5, subsample=0.8)`.
-- **Quy tắc chọn (Phương án 2):** với từng chuỗi (`all` và Top 10 quốc gia chọn trên `cs-train`), chọn mô hình có **RMSE validation thấp nhất**, bao gồm cả `baseline_prev_30d`, rồi huấn luyện lại trên toàn bộ `cs-train` hợp lệ.
+- **Selection policy:** for each series (`all` and each of the top 10 countries selected on `cs-train`), select the model with the **lowest validation RMSE** (including `baseline_prev_30d` when ML does not beat it), then refit on all valid `cs-train` samples.
 
 ---
 
-## 2. Kết quả so sánh trên tập validation (`cs-train`)
+## 2. Validation Comparison Results (`cs-train`)
 
-### 2.1. Tổng thể trên chuỗi `all`
+### 2.1. Global Series (`all`)
 
-| Mô hình | Validation MAE | Validation RMSE | So với Baseline (MAE) | So với Baseline (RMSE) |
+| Model | Validation MAE | Validation RMSE | vs. Baseline (MAE) | vs. Baseline (RMSE) |
 | --- | ---: | ---: | ---: | ---: |
-| `baseline_prev_30d` (được chọn) | **23,710.85** | **28,399.95** | +0.00% | +0.00% |
+| `baseline_prev_30d` (selected) | **23,710.85** | **28,399.95** | +0.00% | +0.00% |
 | `ridge` | 30,099.69 | 33,851.35 | +26.94% | +19.20% |
 | `random_forest` | 43,313.18 | 48,868.19 | +82.67% | +72.07% |
 | `gradient_boosting` | 43,192.57 | 50,525.20 | +82.16% | +77.91% |
 
-**Nhận xét thẳng thắn:** trên chuỗi `all`, **không có mô hình ML nào vượt qua `baseline_prev_30d`** (mô hình ML tốt nhất là `ridge` vẫn có RMSE cao hơn baseline `+19.20%`, còn hai mô hình cây cao hơn `+72%` đến `+78%`).
+**Key takeaway:** on `all`, **no ML model beat `baseline_prev_30d`** (the best ML model, `ridge`, had `+19.20%` higher RMSE, while both tree ensembles were `+72%` to `+78%` worse).
 
-![So sánh MAE và RMSE trên validation (all)](figures/fig6_model_comparison_all.png)
+![Validation MAE and RMSE comparison on all](figures/fig6_model_comparison_all.png)
 
-![Dự báo so với thực tế trên validation (all)](figures/fig7_val_actual_vs_predicted_all.png)
+![Validation forecast vs actual 30-day revenue on all](figures/fig7_val_actual_vs_predicted_all.png)
 
-### 2.2. Kết quả chọn mô hình theo từng quốc gia
+### 2.2. Per-Country Model Selection
 
-| Chuỗi | Mô hình được chọn | Baseline MAE | Selected MAE | Baseline RMSE | Selected RMSE | Chênh lệch RMSE |
+| Series | Selected Model | Baseline MAE | Selected MAE | Baseline RMSE | Selected RMSE | RMSE Diff |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `all` | `baseline_prev_30d` | 23,710.85 | 23,710.85 | 28,399.95 | 28,399.95 | +0.00% |
 | `United Kingdom` | `baseline_prev_30d` | 20,000.43 | 20,000.43 | 25,537.47 | 25,537.47 | +0.00% |
@@ -54,12 +54,12 @@ Mọi đánh giá và lựa chọn mô hình trong tài liệu này chỉ sử d
 | `Singapore` | `random_forest` | 4,864.45 | 1,237.70 | 7,705.20 | 3,854.90 | -49.97% |
 | `Netherlands` | `random_forest` | 333.91 | 258.77 | 420.50 | 318.53 | -24.25% |
 
-Các mô hình `scikit-learn` cải thiện RMSE so với baseline trên `7/11` chuỗi (`EIRE`, `Germany`, `France`, `Hong Kong`, `Portugal`, `Singapore`, `Netherlands`), trong khi `baseline_prev_30d` giữ ưu thế ở `4/11` chuỗi (`all`, `United Kingdom`, `Norway`, `Spain`).
+`scikit-learn` models reduced validation RMSE over the baseline on `7/11` series (`EIRE`, `Germany`, `France`, `Hong Kong`, `Portugal`, `Singapore`, `Netherlands`), while `baseline_prev_30d` remained best on `4/11` series (`all`, `United Kingdom`, `Norway`, `Spain`).
 
 ---
 
-## 3. Giả định và hạn chế
+## 3. Assumptions and Limitations
 
-1. **Giữ nguyên dữ liệu điều chỉnh và mã `C`:** 3 dòng điều chỉnh âm lớn trong tập train (`-136,552.02`) cùng cao điểm Q4/2018 làm phân phối tập train của `all` và `United Kingdom` khác biệt rõ so với giai đoạn validation (tháng 3 đến tháng 7/2019), là nguyên nhân chính khiến mô hình ML bị lệch cao hơn so với `baseline_prev_30d`.
-2. **Thiên lệch chọn mô hình trên validation (selection bias):** việc chọn mô hình có RMSE thấp nhất riêng cho từng chuỗi dựa trên một tập validation cố định (102 ngày) có thể tạo ra đánh giá **lạc quan** trên chính tập validation đó, đặc biệt ở các thị trường rất thưa (`Hong Kong`, `Singapore`). Đánh giá khách quan hơn sẽ được kiểm chứng trên tập `data/cs-production/` ở phần giám sát (`monitoring.py` và `reports/part3.md`).
-3. **Giới hạn độ dài lịch sử:** `cs-train` chỉ chứa 1 mùa cao điểm Q4 duy nhất nên các mô hình chưa đủ chu kỳ năm để học vững tính mùa vụ dài hạn.
+1. **Retained adjustment shocks and prefix `C` records:** The 3 large negative adjustments (`-136,552.02`) and the Q4 2018 holiday surge in the training window create a strong distribution shift relative to the stable spring/summer 2019 validation period, which explains why direct ML regressors underperformed `baseline_prev_30d` on `all` and `United Kingdom`.
+2. **Validation selection bias:** Selecting the lowest-RMSE model independently per series on a single 102-day validation window can produce **optimistic** validation estimates, especially for sparse markets (`Hong Kong`, `Singapore`). Out-of-sample generalization is tested on `data/cs-production/` in Part 3 (`monitoring.py` and [part3.md](part3.md)).
+3. **Short historical span:** Because `cs-train` includes only one complete Q4 peak season, models have limited evidence for learning multi-year seasonal effects.

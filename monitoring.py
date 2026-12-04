@@ -329,15 +329,15 @@ def run_monitoring(
     # Write reports/part3.md from actual verified numbers
     # -------------------------------------------------------------------------
     md_lines = [
-        "# Part 3: Đánh giá Production và Giám sát Drift",
+        "# Part 3: Production Evaluation and Drift Monitoring",
         "",
-        "Đánh giá hiệu năng các mô hình đã huấn luyện trên `data/cs-train/` khi áp dụng sang tập dữ liệu mới `data/cs-production/` (`2019-08-01` đến `2019-12-06`). Chỉ chấm những ngày có đủ cửa sổ thực tế 30 ngày (`2019-08-01` đến `2019-11-07`, tổng `99` ngày); 29 ngày cuối (`2019-11-08` đến `2019-12-06`) bị loại khỏi phép chấm sai số. Dữ liệu gốc được giữ nguyên vẹn.",
+        "Post-deployment evaluation of models trained on `data/cs-train/` when applied to `data/cs-production/` (`2019-08-01` to `2019-12-06`). Only dates with a complete 30-day realized target window (`2019-08-01` to `2019-11-07`, `99` days) are scored; the trailing 29 days (`2019-11-08` to `2019-12-06`) are excluded from error metrics. Raw data files are never modified.",
         "",
         "---",
         "",
-        "## 1. Kết quả dự báo trên `cs-production` so với Baseline",
+        "## 1. Production Forecast Performance vs. Baseline (`cs-production`)",
         "",
-        "| Chuỗi | Mô hình đang dùng | Baseline MAE | Model MAE | Baseline RMSE | Model RMSE | Mean Bias | WAPE |",
+        "| Series | Active Model | Baseline MAE | Model MAE | Baseline RMSE | Model RMSE | Mean Bias | WAPE |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for r in eval_rows:
@@ -349,15 +349,15 @@ def run_monitoring(
     md_lines.extend(
         [
             "",
-            "![Dự báo so với thực tế trên cs-production](figures/fig8_production_actual_vs_predicted.png)",
+            "![Predicted vs actual 30-day revenue on cs-production](figures/fig8_production_actual_vs_predicted.png)",
             "",
             "---",
             "",
-            "## 2. Phân tích Drift (Data Drift và Performance Drift)",
+            "## 2. Drift Analysis (Data Drift and Performance Drift)",
             "",
-            "### 2.1. Input / Feature Drift (`cs-train` so với `cs-production`, chuỗi `all`)",
+            "### 2.1. Input / Feature Drift (`cs-train` vs. `cs-production`, `all`)",
             "",
-            "| Biến theo dõi | Trung bình `cs-train` | Trung bình `cs-production` | Thay đổi | KS Statistic | KS p-value | PSI | Đánh giá |",
+            "| Monitored Feature | `cs-train` Mean | `cs-production` Mean | Change | KS Statistic | KS p-value | PSI | Status |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
     )
@@ -374,14 +374,14 @@ def run_monitoring(
     md_lines.extend(
         [
             "",
-            "![So sánh phân phối feature giữa cs-train và cs-production](figures/fig9_drift_monitoring.png)",
+            "![Feature distribution drift between cs-train and cs-production](figures/fig9_drift_monitoring.png)",
             "",
-            "### 2.2. Performance Drift và liên hệ với Business Metric (Doanh thu)",
+            "### 2.2. Performance Drift and Link to Business Metric (Revenue)",
             "",
-            f"- Trên chuỗi `all`, sai số tăng mạnh từ giai đoạn validation của `cs-train` (MAE = `{val_mae_all:,.2f}`, RMSE = `{val_rmse_all:,.2f}`) sang `cs-production` (MAE = `{prod_row_all['sel_mae']:,.2f}`, tăng `{mae_jump_pct:+.2f}%`; RMSE = `{prod_row_all['sel_rmse']:,.2f}`, tăng `{rmse_jump_pct:+.2f}%`).",
-            f"- Độ lệch trung bình (`Mean Bias = {prod_row_all['bias']:+,.2f}`, WAPE = `{prod_row_all['wape_pct']:.2f}%`) cho thấy mô hình **dự báo thấp hơn thực tế (under-forecasting)** trong giai đoạn doanh thu tăng tốc vào mùa cao điểm Q4/2019 (tháng 9 đến tháng 11).",
+            f"- On `all`, forecast error rose sharply from `cs-train` validation (MAE = `{val_mae_all:,.2f}`, RMSE = `{val_rmse_all:,.2f}`) to `cs-production` (MAE = `{prod_row_all['sel_mae']:,.2f}`, `{mae_jump_pct:+.2f}%`; RMSE = `{prod_row_all['sel_rmse']:,.2f}`, `{rmse_jump_pct:+.2f}%`).",
+            f"- Mean bias (`{prod_row_all['bias']:+,.2f}`, WAPE = `{prod_row_all['wape_pct']:.2f}%`) shows systematic **under-forecasting** as revenue accelerated into the Q4 2019 peak season (September through November).",
             "",
-            "| Tháng truy vấn | Số ngày chấm | Doanh thu 30d thực tế TB | Doanh thu 30d dự báo TB | MAE | Mean Bias (Pred - Actual) |",
+            "| Query Month | Scored Days | Mean Actual 30d Revenue | Mean Predicted 30d Revenue | MAE | Mean Bias (Pred - Actual) |",
             "| --- | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
@@ -394,10 +394,10 @@ def run_monitoring(
     md_lines.extend(
         [
             "",
-            "**Ý nghĩa kinh doanh:**",
-            "- Khi doanh thu bước vào chu kỳ tăng trưởng mạnh theo mùa (từ tháng 8 sang tháng 11/2019), mô hình `baseline_prev_30d` (được chọn cho `all` và `United Kingdom`) bị trễ pha 30 ngày nên liên tục dự báo thấp hơn doanh thu thực tế, dẫn đến nguy cơ lập kế hoạch hạ tầng streaming và nhân sự hỗ trợ bị thiếu hụt trong mùa cao điểm.",
-            "- Đồng thời, trên một số quốc gia nhỏ có dữ liệu thưa (`Singapore`, `Hong Kong`, `Portugal`), việc chọn mô hình ML dựa trên tập validation ở Bước 2 thể hiện rõ dấu hiệu lạc quan khi chuyển sang `cs-production`.",
-            "- **Khuyến nghị vận hành:** thiết lập cảnh báo tự động khi `PSI >= 0.25` hoặc khi `WAPE` trượt 30 ngày vượt ngưỡng `20%`, kích hoạt huấn luyện lại (retrain) khi tích lũy đủ chu kỳ năm thứ hai để mô hình học được hệ số mùa vụ Q4 ổn định hơn.",
+            "**Business implications:**",
+            "- During strong seasonal acceleration (August to November 2019), `baseline_prev_30d` (active for `all` and `United Kingdom`) lags by 30 days and consistently under-forecasts realized revenue, creating a risk of under-provisioning streaming infrastructure and support capacity during peak demand.",
+            "- Across several smaller or sparse markets (`EIRE`, `Germany`, `Portugal`), validation-based model selection in Part 2 exhibited optimistic bias when generalized to `cs-production`.",
+            "- **Operational recommendation:** configure automated alerts when `PSI >= 0.25` or rolling 30-day `WAPE > 20%`, and trigger retraining once a second full seasonal cycle is accumulated so models can learn stable Q4 seasonality.",
             "",
         ]
     )
